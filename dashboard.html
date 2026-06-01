@@ -1885,7 +1885,8 @@ window.SOHFlowParts = { ACCENTS, buildPal, rootVars, Stepper, Scrubber, LeftRail
         {errMsg ? <div style={{ font: '400 12px/1.5 "IBM Plex Mono", monospace', color: 'var(--danger)', textAlign: 'center', padding: '0 20px' }}>Error: {errMsg}</div> : <Bar prog={prog} />}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
           {liveIds.map((id, i) => {
-            const st = prog >= 1 || i < fold - 1 ? 'done' : i === fold - 1 ? 'run' : 'wait';
+            const postProcessing = currentStage.startsWith('building');
+            const st = prog >= 1 || postProcessing || i < fold - 1 ? 'done' : i === fold - 1 ? 'run' : 'wait';
             return (
               <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 10, font: '400 11.5px/1 "IBM Plex Mono", monospace', color: st === 'wait' ? 'var(--faint)' : 'var(--dim)' }}>
                 <Dot st={st} /><span>fold {i + 1} — hold out {id}</span>{st === 'run' && <span style={{ color: 'var(--accent)' }}>training…</span>}

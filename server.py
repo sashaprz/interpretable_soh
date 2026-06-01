@@ -412,6 +412,9 @@ def _cell_to_json(
 
     ica_ref = _resample(ref_dqdv, voltage_grid) if ref_dqdv is not None else []
 
+    # Pre-compute feature matrix once — avoids 78×10 per-row pandas iloc calls
+    feat_matrix = df[FEATURE_COLS].fillna(0.0).values  # shape (n, len(FEATURE_COLS))
+
     # Per-cycle rows: real interpret_cycle where ICA exists, zeros otherwise
     rows:    list[dict]  = []
     all_lli: list[float] = []
@@ -421,7 +424,7 @@ def _cell_to_json(
     for i in range(n):
         cyc       = cycles[i]
         life_frac = cyc / max_cyc
-        feats     = {col: float(df.iloc[i].get(col, 0) or 0) for col in FEATURE_COLS}
+        feats     = {col: float(feat_matrix[i, j]) for j, col in enumerate(FEATURE_COLS)}
 
         curr_ica     = ica_by_cycle.get(cyc)
         lli_sig = lam_sig = res_sig = 0.0
@@ -588,19 +591,22 @@ def _build_batch(cells_json: dict) -> dict | None:
         "mae":  float(np.mean([c["metrics"]["mae"]  for c in cell_list])),
     }
 
-    # Interpolate each cell's per-cycle signals onto the shared grid, then average
+    # Interpolate each cell's per-cycle signals onto the shared grid, then average.
+    # Pull signal/phys arrays out of the rows list once per cell rather than
+    # re-iterating for every key.
     sig_avg = {m: np.zeros(M) for m in ("LLI", "LAM", "RES")}
     phys_avg = {"meanShiftV": np.zeros(M), "lamLoss": np.zeros(M), "resGrowth": np.zeros(M)}
     n_contributing = np.zeros(M)
 
     for cell in cell_list:
-        src = np.array(cell["cycles"], dtype=float)
+        src  = np.array(cell["cycles"], dtype=float)
+        rows = cell["rows"]
+        sigs  = {m: np.array([r["signals"][m] for r in rows], dtype=float) for m in ("LLI", "LAM", "RES")}
+        physs = {pk: np.array([r["phys"][pk] for r in rows], dtype=float) for pk in phys_avg}
         for m in ("LLI", "LAM", "RES"):
-            cell_sig = np.array([r["signals"][m] for r in cell["rows"]], dtype=float)
-            sig_avg[m] += np.interp(tc, src, cell_sig)
+            sig_avg[m] += np.interp(tc, src, sigs[m])
         for pk in phys_avg:
-            cell_phys = np.array([r["phys"][pk] for r in cell["rows"]], dtype=float)
-            phys_avg[pk] += np.interp(tc, src, cell_phys)
+            phys_avg[pk] += np.interp(tc, src, physs[pk])
         n_contributing += 1
 
     for m in sig_avg:
