@@ -98,6 +98,12 @@ _MODULE_CACHE: dict[str, types.ModuleType] = {}
 def _load_step(slug: str, filename: str) -> types.ModuleType:
     if slug in _MODULE_CACHE:
         return _MODULE_CACHE[slug]
+    # Never re-execute a module already registered — two exec_module calls
+    # produce distinct class objects, which breaks pickle identity checks.
+    if slug in sys.modules:
+        mod = sys.modules[slug]
+        _MODULE_CACHE[slug] = mod
+        return mod
     here = Path(__file__).parent
     if str(here) not in sys.path:          # ensure sibling imports (feature_schema, etc.) resolve
         sys.path.insert(0, str(here))

@@ -49,6 +49,13 @@ if str(HERE) not in sys.path:
 def _load(slug: str, filename: str) -> types.ModuleType:
     if slug in _MODULE_CACHE:
         return _MODULE_CACHE[slug]
+    # Reuse any module already loaded by run_pipeline's own _load — never
+    # re-execute it, because that creates a second class object and breaks
+    # pickle identity checks ("not the same object as _step2.ICACurve").
+    if slug in sys.modules:
+        mod = sys.modules[slug]
+        _MODULE_CACHE[slug] = mod
+        return mod
     path = HERE / filename
     spec = importlib.util.spec_from_file_location(slug, path)
     mod = importlib.util.module_from_spec(spec)
@@ -207,7 +214,7 @@ def train():
             MODELS_DIR.mkdir(parents=True, exist_ok=True)
             (MODELS_DIR / f"{model_id}_meta.json").write_text(json.dumps(meta, indent=2))
 
-            cells_json, batch_json = _build_dashboard_data(out_dir, cell_specs, model_path, m_metrics)
+            cells_json, batch_json = _build_dashboard_data(out_dir, cell_specs, model_path, m_metrics, job=_jobs[job_id])
 
             payload = {
                 "status": "done",
@@ -315,6 +322,7 @@ def _build_dashboard_data(
     cell_specs: list[CellSpec],
     model_path: Path,
     model_metrics: dict,
+    job: dict | None = None,   # optional live job dict for progress updates
 ) -> tuple[dict, dict | None]:
     import gc
     # step2 ICACurve objects are pickled under the module name "_step2".
@@ -322,9 +330,13 @@ def _build_dashboard_data(
     _load("_step2", "step2_Q(v)_extraction.py")
     model_pipeline = joblib.load(model_path) if model_path.exists() else None
     cells_json: dict[str, Any] = {}
+    n_specs = len(cell_specs)
 
-    for spec in cell_specs:
+    for i, spec in enumerate(cell_specs):
         cell_id   = spec.resolved_id()
+        if job is not None:
+            job["current_stage"] = f"building report · {cell_id}"
+            job["progress"] = 0.95 + 0.04 * i / max(n_specs, 1)
         feat_path = out_dir / "features" / f"{cell_id}_features.csv"
         ica_ckpt  = out_dir / "checkpoints" / f"{cell_id}__ica.pkl"
         if not feat_path.exists():
@@ -342,6 +354,9 @@ def _build_dashboard_data(
         except Exception:
             traceback.print_exc()
 
+    if job is not None:
+        job["current_stage"] = "building batch average"
+        job["progress"] = 0.99
     batch_json = _build_batch(cells_json) if len(cells_json) > 1 else None
     return cells_json, batch_json
 
