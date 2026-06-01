@@ -2105,17 +2105,25 @@ window.SOHFlowParts = { ACCENTS, buildPal, rootVars, Stepper, Scrubber, LeftRail
         if (nm) { setModels(m => [nm, ...m.filter(x => x.id !== nm.id)]); setActiveModel(nm); }
         setScopeIds(realIds);
         const bc = jobData.batch;
-        if (bc) { bc.nCells = realIds.length; setBatchCell(bc); }
-        setViewBatch(!!bc); setReportMode(bc ? 'batch' : 'single');
-        if (realIds[0] && data.byId[realIds[0]]) {
-          setCellId(realIds[0]);
-          const nCyc = bc ? bc.nCycles : data.byId[realIds[0]].nCycles;
-          setSelIdx(Math.round(nCyc * 0.8));
+        if (bc) {
+          // Multi-cell run — open straight on the batch-average dashboard
+          bc.nCells = realIds.length;
+          setBatchCell(bc);
+          setViewBatch(true);
+          setReportMode('batch');
+          setSelIdx(Math.round(bc.nCycles * 0.8));
+        } else {
+          // Single-cell result — open on that cell
+          setViewBatch(false);
+          setReportMode('single');
+          if (realIds[0] && data.byId[realIds[0]])
+            setSelIdx(Math.round(data.byId[realIds[0]].nCycles * 0.8));
         }
+        if (realIds[0]) setCellId(realIds[0]);
       } else {
         const ids = trainIds;
         const nextV = Math.max(3, ...models.filter(m => m.typeKey === 'nmc').map(m => +(m.name.match(/v(\d+)/) || [0, 0])[1])) + 1;
-        const nm = { id: 'm_' + Date.now(), name: 'NMC-pouch · v' + nextV, typeKey: 'nmc', type: 'Graphite / NMC', form: 'Oxford pouch', cells: ids.length, cellIds: ids, r2: data.overall.r2, rmse: data.overall.rmse, mae: data.overall.mae, date: '2026-05-30' };
+        const nm = { id: 'm_' + Date.now(), name: 'NMC-pouch · v' + nextV, typeKey: 'nmc', type: 'Graphite / NMC', form: 'Oxford pouch', cells: ids.length, cellIds: ids, r2: data.overall.r2, rmse: data.overall.rmse, mae: data.overall.mae, date: '2026-06-01' };
         setModels(m => [nm, ...m]); setActiveModel(nm); setScopeIds(ids);
         const bc = data.buildBatch(ids); setBatchCell(bc); setViewBatch(true); setReportMode('batch');
         setCellId(ids[0]); setSelIdx(Math.round(bc.nCycles * 0.8));
