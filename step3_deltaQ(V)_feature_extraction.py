@@ -176,6 +176,15 @@ class QVExtractor:
             info["fail_reason"] = "too_few_raw_points"
             return None, None, info
 
+        # Some logs hold more than one sweep under a single cycle index (e.g. an
+        # Oxford characterisation repeated days later). Integrating across the
+        # gap counts idle time as charge, so keep only one contiguous sweep.
+        half, n_segments = _longest_contiguous_segment(half)
+        info["n_segments"] = n_segments
+        if len(half) < 10:
+            info["fail_reason"] = "too_few_raw_points"
+            return None, None, info
+
         cc, cc_info = self._select_cc_region(half)
         info.update(cc_info)
         if not cc_info.get("cc_sufficient", False) or len(cc) < 10:
@@ -190,6 +199,13 @@ class QVExtractor:
         dt = np.diff(t, prepend=t[0])
         dt[0] = dt[1] if len(dt) > 1 else 0.0
         q_cum = np.cumsum(i_abs * dt) / 3600.0
+
+        # Physical sanity check: one sweep cannot pass far more charge than
+        # the cell holds. Catches corrupted timestamps the segmenting missed.
+        if self.nominal_capacity_ah and q_cum[-1] > 1.5 * self.nominal_capacity_ah:
+            info["fail_reason"] = (f"implausible_charge({q_cum[-1]:.3f}Ah > "
+                                   f"1.5x nominal {self.nominal_capacity_ah}Ah)")
+            return None, None, info
 
         # Monotonic voltage filter (allow tiny noise reversals within tol)
         tol = 1e-4
@@ -250,6 +266,29 @@ class QVExtractor:
 
         info["ok"] = True
         return q_smooth, dqdv, info
+
+
+def _longest_contiguous_segment(half: pd.DataFrame, gap_factor: float = 10.0
+                                ) -> Tuple[pd.DataFrame, int]:
+    """Split *half* at time gaps > gap_factor x median sample interval (or at a
+    reset of the capacity counter) and return (longest segment, n_segments).
+    Ties go to the earliest segment."""
+    t = half["time"].to_numpy(dtype=float)
+    dt = np.diff(t)
+    if len(dt) == 0:
+        return half, 1
+    med = float(np.median(dt[dt > 0])) if np.any(dt > 0) else 0.0
+    breaks = (dt > gap_factor * med) if med > 0 else np.zeros(len(dt), bool)
+    if "capacity" in half.columns:
+        cap = half["capacity"].abs().to_numpy(dtype=float)
+        with np.errstate(invalid="ignore"):
+            breaks |= np.diff(cap) < -0.5 * np.nanmax(cap)  # counter reset to ~0
+    starts = np.concatenate([[0], np.flatnonzero(breaks) + 1])
+    ends = np.concatenate([starts[1:], [len(half)]])
+    if len(starts) == 1:
+        return half, 1
+    k = int(np.argmax(ends - starts))
+    return half.iloc[starts[k]:ends[k]].reset_index(drop=True), len(starts)
 
 
 def _inpaint_nans(arr: np.ndarray) -> np.ndarray:
